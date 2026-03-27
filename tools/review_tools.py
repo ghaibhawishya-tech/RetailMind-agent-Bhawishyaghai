@@ -45,13 +45,16 @@ def get_review_insights(product_id: str) -> dict:
             
         review_text_block = "\n".join([f"Rating: {r['rating']} - Title: {r['title']} - Text: {r['text']}" for r in recent_reviews])
         
-        # Use Gemini to summarize the reviews
-        llm = ChatGoogleGenerativeAI(model="gemini-3.1-pro-preview", temperature=0)
+        llm = ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite-preview", temperature=0)
         try:
             summary_response = llm.invoke([
                 HumanMessage(content=f"Analyze the following product reviews. Provide a 2-sentence sentiment summary, and then list the top 2 recurring themes (positive and negative):\n\n{review_text_block}")
             ])
-            summary = summary_response.content.strip()
+            def extract_text(c):
+                if isinstance(c, str): return c
+                if isinstance(c, list): return "".join([p.get("text", "") if isinstance(p, dict) else str(p) for p in c])
+                return str(c)
+            summary = extract_text(summary_response.content).strip()
         except Exception as e:
             summary = f"Could not generate summary due to an error: {e}"
             

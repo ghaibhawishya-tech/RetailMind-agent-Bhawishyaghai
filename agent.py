@@ -15,14 +15,20 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Set up the LLM
-llm = ChatGoogleGenerativeAI(model="gemini-3.1-pro-preview", temperature=0)
+llm = ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite-preview", temperature=0)
+
+def extract_text(content):
+    if isinstance(content, str): return content
+    if isinstance(content, list): return "".join([part.get("text", "") if isinstance(part, dict) else str(part) for part in content])
+    return str(content)
 
 ROUTE_TOOLS = {
     "INVENTORY": [get_inventory_health, generate_restock_alert],
     "PRICING": [get_pricing_analysis],
     "REVIEWS": [get_review_insights],
     "CATALOG": [search_products, get_category_performance],
-    "GENERAL": []
+    "GENERAL": [],
+    "OUT_OF_SCOPE": []
 }
 
 ROUTE_INSTRUCTIONS = {
@@ -30,7 +36,8 @@ ROUTE_INSTRUCTIONS = {
     "PRICING": "Call get_pricing_analysis(). Highlight low-margin items. Suggest pricing action if margin < 20%.",
     "REVIEWS": "Call get_review_insights(). Present sentiment summary and key themes clearly.",
     "CATALOG": "Call search_products() or get_category_performance(). Return formatted catalog view.",
-    "GENERAL": "Respond using LLM knowledge. Use conversation memory if a prior data context exists."
+    "GENERAL": "Respond using LLM knowledge. Use conversation memory if a prior data context exists.",
+    "OUT_OF_SCOPE": "POLITELY REFUSE the request. State that your expertise is strictly limited to Retail Intelligence and provided datasets."
 }
 
 ROUTER_PROMPT = """
@@ -40,7 +47,8 @@ Given a user's query, classify it STRICTLY into exactly ONE of the following tag
 - PRICING: About margins, pricing tiers, profitability, cost efficiency, or pricing vs competitors.
 - REVIEWS: About customer feedback, ratings, complaints, what customers are saying, sentiment.
 - CATALOG: About product search, category overviews, top performers, or broad catalog discovery.
-- GENERAL: Greetings, meta questions about the agent, general retail knowledge not in the data.
+- GENERAL: Greetings, retail industry context, or meta questions about your capabilities.
+- OUT_OF_SCOPE: All other questions (personal advice, unrelated news, coding, politics, etc.).
 
 Output ONLY the exact label name, nothing else. No punctuation, no extra words.
 """
@@ -51,8 +59,8 @@ def route_query(query: str) -> str:
         SystemMessage(content=ROUTER_PROMPT),
         ("human", query)
     ])
-    label = response.content.strip().upper()
-    valid_labels = ["INVENTORY", "PRICING", "REVIEWS", "CATALOG", "GENERAL"]
+    label = extract_text(response.content).strip().upper()
+    valid_labels = ["INVENTORY", "PRICING", "REVIEWS", "CATALOG", "GENERAL", "OUT_OF_SCOPE"]
     
     # Fallback if LLM hallucinations
     if label not in valid_labels:
@@ -98,7 +106,12 @@ IMPORTANT:
             verbose=True
         )
         response = executor.invoke({"input": query})
-        return label, response["output"]
+        return label, extract_text(response["output"])
+    elif label == "OUT_OF_SCOPE":
+        # Hard Refusal for Out of Scope
+        msg = "I'm sorry, but I can only assist with Retail Intelligence queries (Inventory, Pricing, Reviews, and Catalog). This request is outside my specialized scope."
+        memory.save_context({"input": query}, {"output": msg})
+        return label, msg
     else:
         # GENERAL Handler
         prompt = ChatPromptTemplate.from_messages([
@@ -114,6 +127,6 @@ IMPORTANT:
         
         response = chain.invoke({"input": query, "chat_history": chat_history})
         # Save context to memory manually since we're not using AgentExecutor here
-        memory.save_context({"input": query}, {"output": response.content})
-        
-        return label, response.content
+        output_text = extract_text(response.content)
+        memory.save_context({"input": query}, {"output": output_text})
+        return label, output_text

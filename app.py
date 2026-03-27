@@ -145,7 +145,13 @@ def get_filtered_metrics(category="All"):
 def generate_daily_briefing():
     from langchain_google_genai import ChatGoogleGenerativeAI
     from langchain_core.messages import HumanMessage
-    llm = ChatGoogleGenerativeAI(model="gemini-3.1-pro-preview", temperature=0)
+    
+    def extract_text(c):
+        if isinstance(c, str): return c
+        if isinstance(c, list): return "".join([p.get("text", "") if isinstance(p, dict) else str(p) for p in c])
+        return str(c)
+    
+    llm = ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite-preview", temperature=0)
     df = products_df
 
     # 1. Top 3 critical stock
@@ -164,7 +170,7 @@ def generate_daily_briefing():
     try:
         review_text = "\n".join(worst_reviews['review_text'].dropna().astype(str).tolist())
         summary_resp = llm.invoke([HumanMessage(content=f"One short sentence on why customers dislike this product:\n{review_text[:2000]}")])
-        reason = summary_resp.content.strip()
+        reason = extract_text(summary_resp.content).strip()
     except: reason = "Consistent quality issues reported."
 
     # 3. Lowest margin
@@ -176,7 +182,7 @@ def generate_daily_briefing():
         lowest_margin_item = low_margin_df.sort_values(by='margin_pct', ascending=True).iloc[0]
         try:
             action_resp = llm.invoke([HumanMessage(content=f"Suggest one action to fix low margin on '{lowest_margin_item['product_name']}'. One sentence.")])
-            suggested_action = action_resp.content.strip()
+            suggested_action = extract_text(action_resp.content).strip()
         except: suggested_action = "Review supplier costs."
 
     # 4. Recommendations
